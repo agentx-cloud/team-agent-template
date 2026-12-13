@@ -1,0 +1,21 @@
+# Secrets - never commit
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+credentials.yaml
+.credentials.yaml
+
+# Local tool state
+.env.local
+.orchestrator/
+.dsh/
+node_modules/
+dist/
+build/
+__pycache__/
+*.log
+
+# Personal handoff notes (shared handoffs in docs/handoffs/ ARE tracked)
+docs/handoffs/*.local.md

@@ -1,0 +1,208 @@
+# Team Agent Standard
+
+One standard way for the whole team to use AI coding agents — planner, dev,
+QA, security, reviewer, devops, docs — across **OpenCode, Claude Code, Codex,
+Antigravity CLI (`agy`), and DSH**, on desktop, CLI, and VS Code.
+
+You do **not** need to build your own agent app. This repo *is* the standard:
+copy it (or its folders below) into your project, sign in to your tools once,
+and every teammate gets the same agents, permissions, skills, and workflow.
+
+## How it works (the one idea)
+
+Tools don't share chat history. They share **files in git**:
+
+| Shared file | What it is |
+|---|---|
+| `AGENTS.md` | The rulebook every tool reads (workflow, hard rules) |
+| `.agents/skills/*/SKILL.md` | Reusable skills — read natively by OpenCode, Codex, Antigravity, DSH; Claude via generated stubs |
+| `.opencode/agents/*.md` | Canonical agent prompts + permissions (this is the source to edit) |
+| `.claude/agents/`, `.codex/agents/`, `.agents/agents/` | **Generated** adapters of the same prompts for Claude / Codex / Antigravity |
+| `docs/plans/` + `docs/handoffs/` | The shared memory between agents and tools mid-task |
+
+Edit the canonical files, run `python3 scripts/sync-adapters.py`, commit.
+Done — every tool picks it up.
+
+## Roles
+
+| Agent | Mode | Can edit code | Shell | Job |
+|---|---|---|---|---|
+| `lead` | primary (default) | yes | push = ask | orchestrates, delegates, PR summary |
+| `planner` | primary/subagent | no (plans only) | git read-only | plan + acceptance criteria |
+| `dev` | primary | yes | tests yes, push/deploy = ask | implements the plan |
+| `qa` | subagent | no | test commands only | verifies criteria, QA report |
+| `security` | subagent | no | scanners only | secrets/deps/injection/auth audit |
+| `reviewer` | subagent | no | git read-only | diff vs plan review |
+| `devops` | primary/subagent | infra/CI files | deploy/apply = ask | pipelines, releases |
+| `docs` | subagent | Markdown only | no | README/docs/changelog |
+
+Built-in OpenCode agents `build`, `plan`, `general`, `explore` still exist;
+`/qa`, `/security`, `/review` commands run the read-only subagents above.
+
+Workflow: `planner → dev → qa → security → reviewer → lead approves PR → devops`.
+Slash commands mirror it: `/plan`, `/dev`, `/qa`, `/security`, `/review`, `/ship`.
+
+## Setup per surface
+
+### OpenCode — CLI / Desktop / VS Code (team standard)
+
+```bash
+# once: install OpenCode, then in this repo (or your project copy)
+opencode auth login            # sign in to your provider(s)
+opencode models                # see ids you can pin per role (docs/models.md)
+opencode                       # TUI; default agent = lead
+```
+
+- **Desktop app:** install from opencode.ai/desktop — same config/sessions.
+- **VS Code:** install the recommended extension (`sst-dev.opencode`, prompted
+  via `.vscode/extensions.json`) or use the integrated terminal. Test on one
+  machine first.
+- **Web/mobile/scripts:** same background service; `opencode serve`, `opencode run`,
+  or the SDK/`@opencode/client` if you later build your own UI.
+
+### Claude Code
+
+```bash
+claude auth login
+claude            # loads CLAUDE.md -> @AGENTS.md, .claude/agents/*, .claude/skills/*
+```
+
+Adapters in `.claude/` are generated from `.opencode/agents/` +
+`.agents/skills/` — never hand-edit them.
+
+### Codex CLI
+
+```bash
+codex login
+codex             # loads AGENTS.md, .agents/skills/, .codex/agents/*.toml
+```
+
+### Antigravity CLI (`agy`)
+
+Install/sign in per <https://antigravity.google/docs/install>, then run `agy`
+in the repo. It reads `AGENTS.md`, workspace `.agents/skills/`, and the
+generated `.agents/agents/*.md` custom agents. Verify with `/agents` and
+`/agy-customizations`. Details: `docs/integrations.md`.
+
+### DSH — DeepSeek Harness (optional, developer preview)
+
+```bash
+npx @deepseek-ai/dsh web      # http://127.0.0.1:3080
+```
+
+Reads `AGENTS.md` + `.agents/skills/` as-is; add/check model providers in
+Settings → Models. Treat as a trial/optional surface, not the standard's
+single point of failure. Details: `docs/integrations.md`.
+
+### T3 Code (optional control plane)
+
+Install the desktop app or `t3` CLI (<https://t3.codes>), sign in to at
+least one agent CLI on that machine, and T3 can drive Claude/Codex/OpenCode/
+Antigravity/ACP agents with worktrees and phone approvals. Pilot on the
+lead machine first — the template itself never depends on T3.
+
+## Models
+
+No model is hard-coded (team uses Claude + OpenAI/Codex + OpenCode/BYOK;
+see `docs/models.md` for sign-in steps and the recommended per-role tier
+mapping: strong model for lead/planner/security/dev, fast model for
+qa/docs/explore). Provider examples from OpenCode docs:
+`anthropic/claude-sonnet-5-5#high`, `openai/gpt-6.1-sol#high` — always copy
+exact ids from your own `opencode models` output.
+
+## Orchestrator — inside the CLI, direct
+
+A real program in this repo drives the whole pipeline with headless
+OpenCode runs (`opencode run --agent planner/dev/qa/security/reviewer/lead`),
+enforces the gates, and stops before push for a human:
+
+```bash
+python3 scripts/orchestrate.py "Add rate limiting to login" --dry-run   # preview commands, run nothing
+python3 scripts/orchestrate.py "Add rate limiting to login"             # plan>dev>qa>security>review>summary
+python3 scripts/orchestrate.py "Add rate limiting to login" --from-step qa   # resume
+```
+
+Inside OpenCode itself there is also the `/orchestrate <task>` slash command
+(lead agent + subagents). Flags, exit codes, and other runners
+(Claude/Codex/`agy` experimental, DSH guidance): `docs/orchestrator.md`.
+
+## Custom endpoints — OpenAI-compatible & Anthropic (native)
+
+Each tool has native endpoint config; keys stay in env vars / tool login,
+never in git (`cp .env.example .env.local` per machine — the orchestrator
+loads `.env.local` into its child CLIs automatically):
+
+| Tool | Native config |
+|---|---|
+| OpenCode | `providers` in `opencode.jsonc`: package `@opencode/ai/providers/openai-compatible` (or `.../responses`) / `@opencode/ai/providers/anthropic-compatible`, `env: ["TEAM_API_KEY"]`, `settings.baseURL`; or built-in override `providers.anthropic.settings.baseURL` — copy from `providers.example.jsonc` |
+| Claude Code | `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` (Bearer) or `ANTHROPIC_API_KEY` (x-api-key), shell / `~/.claude/settings.json` `env` block (`.claude/settings.example.json`) |
+| Codex | User-level `~/.codex/config.toml`: `[model_providers.<id>] base_url/env_key/wire_api="responses"` (`.codex/config.example.toml`) — gateway must speak Responses API |
+| DSH | Settings → Custom model API: protocol `openai-completions`/`openai-responses`/`anthropic-messages`, base URL, `apiKeyEnv` |
+| Antigravity (`agy`) | Google model tiers only — no custom-endpoint setting; use the OpenCode/Codex/DSH orchestrator runners for gateway tasks |
+
+Full guide + troubleshooting: `docs/providers-endpoints.md`.
+
+## Bringing skills from Claude / an existing codebase
+
+Already have skills in `~/.claude/skills`, a project's `.claude/skills`, or
+any `<skill>/SKILL.md` folder tree? Import them into the canonical folder:
+
+```bash
+bash scripts/import-claude-skills.sh                    # auto-detect Claude skills
+bash scripts/import-claude-skills.sh ~/old-project/.claude
+bash scripts/import-claude-skills.sh ~/shared-skills --force
+python3 scripts/sync-adapters.py && bash scripts/check-template.sh
+```
+
+> Note: "qais" in the original request was unclear. This template treats it
+> as **skills from Claude/your codebase** (above). If Qais is a teammate or a
+> specific tool/repo, hand its exported skills folder to the command above —
+> or share the link and the template can grow a dedicated adapter. Nothing in
+> the standard depends on that answer.
+
+## Using it in a real project
+
+```bash
+# option A: start the project from this template (keep the folders, replace docs)
+# option B: copy into an existing repo, then merge AGENTS.md with its rules
+cp -R team-agent-template/.opencode team-agent-template/.agents \
+      team-agent-template/.claude team-agent-template/.codex \
+      team-agent-template/scripts team-agent-template/docs/process \
+      team-agent-template/docs/handoffs team-agent-template/AGENTS.md \
+      team-agent-template/CLAUDE.md team-agent-template/GEMINI.md \
+      team-agent-template/opencode.jsonc team-agent-template/.vscode \
+      team-agent-template/.mcp.json your-project/
+```
+
+Then adjust: (1) test commands named in the `qa` agent/`qa-testing` skill to
+match the repo, (2) add your MCP servers (`.mcp.example.json`,
+`.agents/mcp_config.example.json`, `opencode mcp add`), (3) fill
+`docs/process/workflow.md` repo specifics if needed. Run
+`bash scripts/check-template.sh` before committing template changes.
+
+## Safety defaults baked in
+
+- QA / security / reviewer / planner are **read-only by permission design**
+  (deny `edit`, deny or allow-list `shell`), not just by prompt.
+- `git push`, deploys, `terraform apply`, force/destructive commands: **ask**.
+- `.env*` / `*.key` edits denied globally; no secrets in git, ever
+  (keys live in each tool's login/settings or env vars).
+- Hard enterprise blocks (deny a provider/MCP/skill for everyone) belong in
+  OpenCode managed/policies config — see opencode.ai/docs/policies.
+
+## Verify / maintain
+
+```bash
+python3 scripts/sync-adapters.py                 # regenerate adapters
+python3 scripts/sync-adapters.py --check         # drift check (in CI too)
+bash scripts/check-template.sh                   # files, JSON, frontmatter, secrets scan
+```
+
+Docs: [OpenCode agents](https://opencode.ai/docs/agents/) ·
+[skills](https://opencode.ai/docs/skills/) ·
+[config](https://opencode.ai/docs/config/) ·
+[commands](https://opencode.ai/docs/commands/) ·
+[ACP](https://opencode.ai/docs/cli/acp/) ·
+[AGENTS.md](https://agents.md/) · [T3 Code](https://github.com/pingdotgg/t3code) ·
+[Antigravity docs](https://antigravity.google/docs/subagents/) ·
+[DSH](https://github.com/deepseek-ai/deepseek-harness)
