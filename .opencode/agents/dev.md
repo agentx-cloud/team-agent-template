@@ -25,6 +25,12 @@ permissions:
     resource: "*deploy*"
     effect: ask
   - action: shell
+    resource: "git*push*"
+    effect: ask
+  - action: shell
+    resource: "*.env*"
+    effect: ask
+  - action: shell
     resource: "rm -rf /*"
     effect: deny
 ---

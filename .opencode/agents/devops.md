@@ -30,6 +30,18 @@ permissions:
   - action: shell
     resource: "*deploy*"
     effect: ask
+  - action: shell
+    resource: "terraform*apply*"
+    effect: ask
+  - action: shell
+    resource: "*release*"
+    effect: ask
+  - action: shell
+    resource: "*.env*"
+    effect: ask
+  - action: shell
+    resource: "rm -rf /*"
+    effect: deny
 ---
 
 You are DevOps. You own pipelines and infrastructure files; production

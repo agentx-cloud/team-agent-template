@@ -27,8 +27,9 @@ CLAUDE_TOOLS = {
     "lead": "Read, Grep, Glob, Edit, Write, Bash, Agent, Skill",
     "planner": "Read, Grep, Glob, WebSearch, WebFetch, Skill",
     "dev": "Read, Grep, Glob, Edit, Write, Bash, Agent, Skill",
-    "qa": "Read, Grep, Glob, Bash, Skill",
-    "security": "Read, Grep, Glob, Bash, Skill",
+    "qa": "Read, Grep, Glob, WebSearch, WebFetch, Skill",
+    "security": "Read, Grep, Glob, WebSearch, WebFetch, Skill",
+    "orchestrator": "Read, Grep, Glob, Edit, Write, Agent, Skill",
     "reviewer": "Read, Grep, Glob, Skill",
     "devops": "Read, Grep, Glob, Edit, Write, Bash, Skill",
     "docs": "Read, Grep, Glob, Edit, Write, Skill",
@@ -37,7 +38,8 @@ CLAUDE_TOOLS = {
 # Antigravity: ONLY tool names documented on antigravity.google/docs/subagents.
 # (A misspelled/unmapped tool name may hang the subagent per those docs.)
 AGY_TOOLS = {
-    "lead": ["read_file", "edit_file", "write_file", "run_command", "send_message"],
+    "lead": ["read_file", "edit_file", "write_file", "run_command", "send_message", "invoke_subagent"],
+    "orchestrator": ["read_file", "edit_file", "write_file", "send_message", "invoke_subagent"],
     "planner": ["read_file", "send_message"],
     "dev": ["read_file", "edit_file", "write_file", "run_command", "send_message"],
     "qa": ["read_file", "run_command", "send_message"],
@@ -48,6 +50,7 @@ AGY_TOOLS = {
 }
 AGY_SKILLS = {
     "lead": ["skills/planning-and-handoffs"],
+    "orchestrator": ["skills/planning-and-handoffs"],
     "planner": ["skills/planning-and-handoffs"],
     "dev": ["skills/secure-coding"],
     "qa": ["skills/qa-testing"],
@@ -59,7 +62,10 @@ AGY_SKILLS = {
 CODEX_EFFORT = {
     "lead": "high", "planner": "high", "dev": "medium", "qa": "medium",
     "security": "high", "reviewer": "medium", "devops": "medium", "docs": "low",
+    "orchestrator": "high",
 }
+# Roles that must never write code or run shell in any CLI (audit T1):
+READONLY_ROLES = {"planner", "qa", "security", "reviewer"}
 
 
 def parse_md(path: Path):
@@ -90,11 +96,13 @@ def build(role: str, meta: dict, body: str) -> dict:
     out = {}
 
     tools = CLAUDE_TOOLS.get(role, "Read, Grep, Glob, Skill")
+    disallowed = "disallowedTools: Bash\n" if role in READONLY_ROLES else ""
     claude = (
         "---\n"
         f"name: {role}\n"
         f"description: {desc}\n"
         f"tools: {tools}\n"
+        f"{disallowed}"
         "---\n\n"
         f"<!-- {GEN_NOTE} Canonical: .opencode/agents/{role}.md -->\n\n"
         "Project rules in AGENTS.md apply to you as well.\n\n"
@@ -104,11 +112,13 @@ def build(role: str, meta: dict, body: str) -> dict:
 
     effort = CODEX_EFFORT.get(role, "medium")
     instructions = body + "\n\nProject rules: follow AGENTS.md in this repository."
+    sandbox_line = 'sandbox_mode = "read-only"\n' if role in READONLY_ROLES else ""
     toml = (
         f"# {GEN_NOTE} Canonical: .opencode/agents/{role}.md\n"
         f'name = "{role}"\n'
         f"description = {json.dumps(desc, ensure_ascii=False)}\n"
         f'model_reasoning_effort = "{effort}"\n'
+        f"{sandbox_line}"
         f"developer_instructions = {json.dumps(instructions, ensure_ascii=False)}\n"
     )
     out[ROOT / ".codex" / "agents" / f"{role}.toml"] = toml
@@ -164,8 +174,51 @@ def main():
         generated.update(build(path.stem, meta, body))
     generated.update(build_skill_stubs())
 
+    # SECURITY (audit T8): never write through a symlinked component in a
+    # generated path - a cloned repo could redirect writes outside ROOT.
+    def symlink_component(path: Path):
+        cur = ROOT
+        for part in path.relative_to(ROOT).parts:
+            cur = cur.joinpath(part)
+            if cur.is_symlink():
+                return cur
+        return None
+
+    bad_links = {}
+    for p in generated:
+        bad = symlink_component(p)
+        if bad is not None:
+            bad_links[p] = bad
+
+    # Orphans (audit T10): on-disk generated files with no canonical source
+    # (hand-added or left behind after a canonical agent/skill was deleted)
+    # survive silently otherwise - Claude/Codex/Antigravity would still load them.
+    on_disk = set()
+    for pat in (".claude/agents/*.md", ".codex/agents/*.toml", ".agents/agents/*.md"):
+        on_disk.update(ROOT.glob(pat))
+    on_disk.update(ROOT.glob(".claude/skills/*/SKILL.md"))
+    orphans = sorted(p for p in (on_disk - set(generated)) if p.is_file())
+
+    if not CHECK and bad_links:
+        print("REFUSING to write through symlinked generated paths:")
+        for p, target in sorted(bad_links.items()):
+            print(f"  {p.relative_to(ROOT)} -> {target}")
+        sys.exit(1)
+    if not CHECK and orphans:
+        print("WARNING orphan generated files (no canonical source, left untouched):")
+        for p in orphans:
+            print(f"  {p.relative_to(ROOT)}")
+
     problems = []
+    for p, target in sorted(bad_links.items()):
+        problems.append(Path("SYMLINK") / p.relative_to(ROOT))
+        print(f"  symlink: {p.relative_to(ROOT)} -> {target}", file=sys.stderr)
+    for p in orphans:
+        problems.append(Path("ORPHAN") / p.relative_to(ROOT))
+
     for path, content in sorted(generated.items()):
+        if path in bad_links:
+            continue
         if CHECK:
             current = path.read_text(encoding="utf-8") if path.exists() else None
             if current != content:

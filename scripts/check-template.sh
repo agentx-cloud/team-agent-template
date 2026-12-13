@@ -74,8 +74,13 @@ print("OK: agent/skill frontmatter sane")
 PY
 
 # No real-looking secrets anywhere in the template (names of vars are fine).
-if grep -RInE --exclude-dir=.git -e 'sk-ant-[A-Za-z0-9_-]{16,}' -e 'AKIA[0-9A-Z]{16}' -e 'ghp_[A-Za-z0-9]{30,}' -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' . ; then
+if grep -RInE --exclude-dir=.git -e 'sk-ant-[A-Za-z0-9_-]{16,}' -e 'sk-(proj-)?[A-Za-z0-9_-]{20,}' -e 'AKIA[0-9A-Z]{16}' -e '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}' -e 'github_pat_[A-Za-z0-9_]{20,}' -e 'xox[baprs]-[A-Za-z0-9-]{10,}' -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' . ; then
   fail "possible secret found above - remove it before committing"
+fi
+# Filled-in assignments of the very key names this template uses must not pass:
+# VAR=<8+ chars> outside .env.example and excluding obvious placeholders.
+if grep -RInE --exclude-dir=.git --exclude=.env.example -e '(TEAM_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|GEMINI_API_KEY|GOOGLE_API_KEY|AWS_SECRET_ACCESS_KEY)=[A-Za-z0-9_./+=:-]{8,}' . | grep -vE 'example|placeholder|your[-_]|changeme|REDACTED|xxxx' ; then
+  fail "possible filled-in API key assignment found above - remove it before committing"
 fi
 echo "OK: no secret-shaped strings found"
 

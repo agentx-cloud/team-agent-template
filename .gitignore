@@ -19,3 +19,20 @@ __pycache__/
 
 # Personal handoff notes (shared handoffs in docs/handoffs/ ARE tracked)
 docs/handoffs/*.local.md
+
+# Agent Orchestra app state + local tool config (audit T11 - never commit)
+.orchestra/
+.claude/settings.json
+.claude/settings.local.json
+.agents/mcp_config.json
+.codex/auth.json
+.npmrc
+.netrc
+*.tfstate
+*.tfstate.backup
+id_rsa*
+*.p12
+*.pfx
+*.keystore
+credentials*.json
+.docker/config.json

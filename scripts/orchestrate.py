@@ -50,11 +50,39 @@ def last_verdict(text: str, kind: str):
     return matches[-1] if matches else None
 
 
-def load_env_file(path: Path) -> dict:
-    """Parse KEY=VAL lines (.env.local style). Values are for child processes only - never printed/logged."""
+_DANGEROUS_ENV_EXACT = {
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "BASH_ENV", "ENV", "ZDOTDIR",
+    "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME",
+    "RUBYOPT", "RUBYLIB", "PERL5OPT", "PERL5LIB", "GIT_SSH_COMMAND", "GIT_CONFIG",
+    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+    "SSH_AUTH_SOCK", "CODEX_HOME", "DSH_HOME", "CLAUDE_CONFIG_DIR",
+    "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CLI_CONFIG_CONTENT",
+    "XDG_CONFIG_HOME", "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "GOPROXY",
+}
+
+
+def _is_safe_env_key(key: str) -> bool:
+    """Only credential/endpoint-style names may be loaded from a project .env.local
+    file (audit T7): loader/interpreter/config-redirect variables are refused."""
+    if not key or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+        return False
+    if key in _DANGEROUS_ENV_EXACT or key.startswith(("LD_", "DYLD_", "npm_config_")) or key.endswith("_PRELOAD"):
+        return False
+    exact = {"TEAM_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+             "ANTHROPIC_BASE_URL", "GEMINI_API_KEY", "GOOGLE_API_KEY", "TEAM_GATEWAY_BASE_URL",
+             "OPENCODE_TEAM_BASE_URL"}
+    return (key in exact
+            or key.endswith(("_API_KEY", "_API_TOKEN", "_AUTH_TOKEN", "_TOKEN", "_BASE_URL", "_SECRET"))
+            or key.startswith(("ANTHROPIC_", "OPENAI_", "TEAM_")))
+
+
+def load_env_file(path: Path):
+    """Parse KEY=VAL lines (.env.local style), filtered by _is_safe_env_key.
+    Returns (vars, skipped_key_names). Values are for child processes only - never printed/logged."""
     out = {}
+    skipped = []
     if not path.exists():
-        return out
+        return out, skipped
     for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -67,9 +95,13 @@ def load_env_file(path: Path) -> dict:
         key, val = key.strip(), val.strip()
         if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
             val = val[1:-1]
-        if key:
+        if not key:
+            continue
+        if _is_safe_env_key(key):
             out[key] = val
-    return out
+        else:
+            skipped.append(key)
+    return out, skipped
 
 
 def build_prompt(step: str, task: str, slug: str, extra: str = "") -> str:
@@ -102,22 +134,27 @@ def build_prompt(step: str, task: str, slug: str, extra: str = "") -> str:
 
 def build_command(runner: str, step: str, prompt: str, slug: str,
                   model: str | None, auto: bool) -> list[str]:
+    if model and (model.startswith("-") or any(c.isspace() or ord(c) < 32 for c in model)):
+        raise SystemExit(f"invalid --model value {model!r}: must not start with '-' or contain whitespace/control characters")
     role = STEP_AGENT[step]
     if runner == "opencode":
         cmd = ["opencode", "run", "--agent", role,
                "--title", f"orch:{slug}:{step}"]
         if model:
-            cmd += ["--model", model]
+            cmd += [f"--model={model}"]
         if auto:
             cmd += ["--auto"]
         return cmd + [prompt]
     if runner == "claude":  # EXPERIMENTAL: prompt-based, verify `claude --help`
         p = f"Act as the '{role}' agent defined in .claude/agents/{role}.md and follow AGENTS.md.\n" + prompt
         cmd = ["claude", "-p", p]
-        return cmd + (["--model", model] if model else [])
+        return cmd + ([f"--model={model}"] if model else [])
     if runner == "codex":  # EXPERIMENTAL: verify `codex exec --help`
         p = f"Act as the '{role}' agent defined in .codex/agents/{role}.toml and follow AGENTS.md.\n" + prompt
-        return ["codex", "exec", p]
+        cmd = ["codex", "exec"]
+        if model:
+            cmd += [f"--model={model}"]
+        return cmd + [p]
     if runner == "agy":  # EXPERIMENTAL: verify `agy --help` (Antigravity CLI)
         p = f"Act as the '{role}' agent defined in .agents/agents/{role}.md and follow AGENTS.md.\n" + prompt
         return ["agy", "-p", p]
@@ -185,38 +222,99 @@ def run_step(step: str, task: str, slug: str, runner: str, model, auto,
         return 0
     log_file.write(f"\n=== {step}: {shlex.join(cmd)}\n")
     log_file.flush()
+    import selectors
+    import signal
+
+    def kill_group(sig):
+        try:
+            os.killpg(proc.pid, sig)  # start_new_session => pgid == pid
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
     try:
         proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
+                                stderr=subprocess.STDOUT, bufsize=0, env=env,
+                                start_new_session=True)
     except FileNotFoundError:
         print(f"[orch] ERROR: command binary not found: {cmd[0]}")
         return 127
     start = time.time()
+    timed_out = False
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ)
     try:
-        for line in proc.stdout:
+        while True:
+            if proc.poll() is not None:
+                try:
+                    while True:
+                        chunk = os.read(proc.stdout.fileno(), 4096)
+                        if not chunk:
+                            break
+                        text = chunk.decode(errors="ignore")
+                        print(text, end="")
+                        log_file.write(text)
+                except OSError:
+                    pass
+                break
+            for key, _ in sel.select(timeout=0.2):
+                try:
+                    chunk = os.read(key.fd, 4096)
+                except OSError:
+                    chunk = b""
+                if chunk:
+                    text = chunk.decode(errors="ignore")
+                    print(text, end="")
+                    log_file.write(text)
+                    log_file.flush()
             if time.time() - start > timeout:
-                proc.kill()
-                print(f"[orch] TIMEOUT after {timeout}s in step {step}")
+                timed_out = True
+                kill_group(signal.SIGTERM)
+                grace = time.time()
+                while time.time() - grace < 2:
+                    if proc.poll() is not None:
+                        break
+                    try:
+                        for key, _ in sel.select(timeout=0.1):
+                            chunk = os.read(key.fd, 4096)
+                            if chunk:
+                                text = chunk.decode(errors="ignore")
+                                print(text, end="")
+                                log_file.write(text)
+                    except Exception:
+                        break
+                kill_group(signal.SIGKILL)
+                print(f"[orch] TIMEOUT after {timeout}s in step {step} (process group killed)")
                 log_file.write(f"TIMEOUT step={step}\n")
-                return 124
-            print(line, end="")
-            log_file.write(line)
+                break
+        sel.close()
+        if timed_out:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+            return 124
         return proc.wait()
     except KeyboardInterrupt:
-        proc.kill()
+        kill_group(signal.SIGTERM)
         print("\n[orch] interrupted by user")
         raise
 
 
-def gate_passed(step: str, handoff: Path) -> tuple[bool, str | None]:
-    """(passed, verdict). plan gate = plan file exists; others parse handoff."""
+def gate_passed(step: str, handoff: Path, before_len: int = 0, exit_code: int = 0) -> tuple[bool, str | None]:
+    """(passed, verdict). plan gate = plan file exists; other gates require a
+    verdict appended AFTER before_len (snapshot taken before the checker ran)
+    AND a zero checker exit code - stale/planted PASS lines cannot pass."""
     if step == "plan":
         slug = handoff.stem
         exists = (ROOT / "docs" / "plans" / f"{slug}.md").exists()
         return exists, ("exists" if exists else None)
     text = handoff.read_text(encoding="utf-8", errors="ignore") if handoff.exists() else ""
-    verdict = last_verdict(text, step)
-    passed = verdict in ("PASS", "APPROVE")
+    appended = text[before_len:] if len(text) >= before_len else text
+    verdict = last_verdict(appended, step)
+    passed = exit_code == 0 and verdict in ("PASS", "APPROVE")
     return passed, verdict
 
 
@@ -260,9 +358,12 @@ def main():
         env_path = Path(args.env_file)
         if not env_path.is_absolute():
             env_path = ROOT / env_path
-        file_vars = load_env_file(env_path)
+        file_vars, skipped_env = load_env_file(env_path)
         loaded = [k for k, v in file_vars.items() if k not in os.environ]
         child_env.update({k: file_vars[k] for k in loaded})
+        if skipped_env:
+            print(f"[orch] env keys REFUSED from {env_path.name} (dangerous/non-credential names): "
+                  f"{', '.join(sorted(set(skipped_env)))}")
         if file_vars:
             print(f"[orch] env keys from {env_path.name}: {', '.join(sorted(file_vars))} "
                   f"({len(loaded)} applied, shell values win; values hidden)")
@@ -319,10 +420,11 @@ def main():
             for check in GATE_CHECKS:
                 if start_idx > STEPS.index(check) and round_no == 0 and args.from_step not in GATE_CHECKS + ["summary"]:
                     continue
+                handoff_before_len = len(handoff.read_text(encoding="utf-8", errors="ignore")) if handoff.exists() else 0
                 code = step(check)
                 if args.dry_run:
                     continue
-                passed, verdict = gate_passed(check, handoff)
+                passed, verdict = gate_passed(check, handoff, handoff_before_len, code)
                 status = "PASS" if passed else "FAIL"
                 print(f"[orch] gate {check}: {status} (verdict={verdict}, exit={code})")
                 if not passed:

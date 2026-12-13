@@ -142,6 +142,36 @@ loads `.env.local` into its child CLIs automatically):
 
 Full guide + troubleshooting: `docs/providers-endpoints.md`.
 
+## Install like a normal skill — `npx skills`
+
+The four skills in `.agents/skills/` are standard Agent Skills, so any
+agent can install them the normal way (verified against this repo):
+
+```bash
+# all 4 skills, all detected agents (project-level; writes skills-lock.json)
+npx skills add agentx-cloud/team-agent-template --all
+
+# one skill, one agent
+npx skills add agentx-cloud/team-agent-template --skill qa-testing --agent opencode
+
+# global (user-level: available in every project)
+npx skills add agentx-cloud/team-agent-template --all -g
+
+# preview discovery without installing anything
+npx skills add agentx-cloud/team-agent-template --list
+npx skills list && npx skills update && npx skills remove qa-testing
+```
+
+This installs into `.agents/skills/<name>/SKILL.md` (universal: OpenCode,
+Codex, Antigravity/`agy`, Cursor, Copilot…) and symlinks/copies into
+agent-specific dirs (e.g. `.claude/skills/` for Claude Code). Current
+`skills` CLI needs Node ≥ 22.20. Listing: https://skills.sh/agentx-cloud/team-agent-template
+
+> Scope note: `npx skills` installs **skills only**. The full team
+> standard (role agents + permissions, slash commands, `AGENTS.md`, endpoint
+> configs) is still the copy-into-project method below — the skills are the
+> portable part that every tool reads natively.
+
 ## Bringing skills from Claude / an existing codebase
 
 Already have skills in `~/.claude/skills`, a project's `.claude/skills`, or
@@ -182,9 +212,18 @@ match the repo, (2) add your MCP servers (`.mcp.example.json`,
 
 ## Safety defaults baked in
 
-- QA / security / reviewer / planner are **read-only by permission design**
-  (deny `edit`, deny or allow-list `shell`), not just by prompt.
-- `git push`, deploys, `terraform apply`, force/destructive commands: **ask**.
+- In **OpenCode**, QA / security / reviewer / planner are read-only **by
+  permission design** (deny `edit`, deny or allow-list `shell`, deny reading
+  `.env*`/`*.key` except `.env.example`), not just by prompt. Generated
+  Claude adapters carry no `Bash` tool for those roles and Codex adapters
+  set `sandbox_mode = "read-only"`; Antigravity adapters use sandboxed
+  command execution. Other CLIs rely on their own permission config —
+  where a CLI cannot enforce a role restriction, treat its checker roles
+  as prompt-guided only.
+- `git push`, deploys, `terraform apply`, force/destructive commands: **ask**
+  (broadened patterns like `git*push*` in the OpenCode agents). Note shell
+  allowlists are prefix patterns: running a repo's tests *executes that
+  repo's code* — only run QA on code you trust, or in a sandbox.
 - `.env*` / `*.key` edits denied globally; no secrets in git, ever
   (keys live in each tool's login/settings or env vars).
 - Hard enterprise blocks (deny a provider/MCP/skill for everyone) belong in

@@ -9,6 +9,15 @@ permissions:
   - action: read
     resource: "*"
     effect: allow
+  - action: read
+    resource: "**/.env*"
+    effect: deny
+  - action: read
+    resource: "**/*.key"
+    effect: deny
+  - action: read
+    resource: "**/.env.example"
+    effect: allow
   - action: glob
     resource: "*"
     effect: allow

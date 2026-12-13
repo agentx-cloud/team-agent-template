@@ -24,7 +24,12 @@ command (identical store):
   named env var (shell / `.env.local`) to `claude` children.
 - **Codex CLI:** app generates `.orchestra/codex-home/config.toml`
   (`model_providers`, `wire_api="responses"`) and sets `CODEX_HOME` for
-  `codex` children — no edits to `~/.codex/config.toml` needed.
+  `codex` children — no edits to `~/.codex/config.toml` needed, and your
+  `~/.codex/auth.json` is never copied into the project.
+- **Trust gate:** project-shipped `.orchestra/endpoints.json` /
+  `agents.json` are untrusted executable config — the app only applies
+  them with `--trust-project-config` (CLI) or the dashboard trust
+  checkbox. Detection never executes project-configured binaries.
 - **`agy`:** no custom-endpoint setting exists; the app stores it as a note only.
 
 ## OpenCode (native provider packages) ✅ verified

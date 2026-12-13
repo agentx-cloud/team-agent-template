@@ -15,6 +15,15 @@ permissions:
   - action: shell
     resource: "git push *"
     effect: ask
+  - action: shell
+    resource: "git*push*"
+    effect: ask
+  - action: shell
+    resource: "*.env*"
+    effect: ask
+  - action: shell
+    resource: "rm -rf /*"
+    effect: deny
 ---
 
 You are the team lead (orchestrator). You do not write feature code yourself

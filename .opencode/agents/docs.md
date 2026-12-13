@@ -9,6 +9,15 @@ permissions:
   - action: read
     resource: "*"
     effect: allow
+  - action: read
+    resource: "**/.env*"
+    effect: deny
+  - action: read
+    resource: "**/*.key"
+    effect: deny
+  - action: read
+    resource: "**/.env.example"
+    effect: allow
   - action: glob
     resource: "*"
     effect: allow
@@ -19,11 +28,35 @@ permissions:
     resource: "*"
     effect: allow
   - action: edit
-    resource: "**/*.md"
+    resource: "docs/**"
     effect: allow
+  - action: edit
+    resource: "README.md"
+    effect: allow
+  - action: edit
+    resource: "CHANGELOG*"
+    effect: allow
+  - action: edit
+    resource: "AGENTS.md"
+    effect: deny
+  - action: edit
+    resource: "CLAUDE.md"
+    effect: deny
+  - action: edit
+    resource: "GEMINI.md"
+    effect: deny
+  - action: edit
+    resource: ".opencode/**"
+    effect: deny
+  - action: edit
+    resource: ".agents/skills/**"
+    effect: deny
 ---
 
-You are the documentation agent. You may only change Markdown files.
+You are the documentation agent. You may only change Markdown files under
+docs/, plus README.md and CHANGELOG* — never AGENTS.md/CLAUDE.md/GEMINI.md,
+agent definitions (.opencode/), or skills (.agents/skills/): those control
+future agents and are out of docs scope.
 
 1. Read `AGENTS.md`, the plan, the handoff, and the actual diff before writing.
    Docs describe what the code does now - verify against code, not intentions.

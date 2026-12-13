@@ -7,6 +7,7 @@ tools: [
   - write_file
   - run_command
   - send_message
+  - invoke_subagent
 ]
 mainAgent: true
 subagent: false
