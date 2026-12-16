@@ -28,6 +28,7 @@ Done — every tool picks it up.
 | Agent | Mode | Can edit code | Shell | Job |
 |---|---|---|---|---|
 | `lead` | primary (default) | yes | push = ask | orchestrates, delegates, PR summary |
+| `orchestrator` | primary/subagent | docs/handoffs only | git read-only | runs the full pipeline via native subagents |
 | `planner` | primary/subagent | no (plans only) | git read-only | plan + acceptance criteria |
 | `dev` | primary | yes | tests yes, push/deploy = ask | implements the plan |
 | `qa` | subagent | no | test commands only | verifies criteria, QA report |
@@ -41,6 +42,22 @@ Built-in OpenCode agents `build`, `plan`, `general`, `explore` still exist;
 
 Workflow: `planner → dev → qa → security → reviewer → lead approves PR → devops`.
 Slash commands mirror it: `/plan`, `/dev`, `/qa`, `/security`, `/review`, `/ship`.
+
+### One parent, native subagents
+
+A normal multi-step task starts in `lead`/`orchestrator` and spawns each role
+as a **native subagent in the same session** (see the
+`in-session-orchestration` skill). It does not shell out to a wrapper command:
+
+| Tool | Parent spawns roles with | Role files |
+|---|---|---|
+| OpenCode | `subagent`/task delegation tool | `.opencode/agents/*.md` |
+| Claude Code | `Agent` tool / `@<role>` | `.claude/agents/*.md` |
+| Codex CLI | native subagent spawn; inspect with `/subagents` | `.codex/agents/*.toml` |
+| Antigravity (`agy`) | `invoke_subagent` | `.agents/agents/*.md` |
+| DSH | profile subagents when available | DSH profile |
+
+Headless `scripts/orchestrate.py` / `orchestra run` is the separate CI mode.
 
 ## Setup per surface
 
@@ -77,6 +94,13 @@ codex login
 codex             # loads AGENTS.md, .agents/skills/, .codex/agents/*.toml
 ```
 
+Just type the task: `AGENTS.md` routes multi-step work to the
+lead/orchestrator and the `in-session-orchestration` skill, which delegates
+planner -> dev -> qa -> security -> reviewer to Codex subagents (project
+agents from `.codex/agents/*.toml`). Verify with `/skills` (look for
+`in-session-orchestration`) and `/subagents`; no external wrapper command is
+needed. For a single role, ask for that role directly.
+
 ### Antigravity CLI (`agy`)
 
 Install/sign in per <https://antigravity.google/docs/install>, then run `agy`
@@ -110,11 +134,20 @@ qa/docs/explore). Provider examples from OpenCode docs:
 `anthropic/claude-sonnet-5-5#high`, `openai/gpt-6.1-sol#high` — always copy
 exact ids from your own `opencode models` output.
 
-## Orchestrator — inside the CLI, direct
+## Orchestrator — agents inside one agent (default)
 
-A real program in this repo drives the whole pipeline with headless
-OpenCode runs (`opencode run --agent planner/dev/qa/security/reviewer/lead`),
-enforces the gates, and stops before push for a human:
+Type a normal task and the **lead/orchestrator** runs the whole pipeline
+inside the current CLI: it delegates each role to its own subagent
+(planner -> dev -> qa -> security -> reviewer), enforces the gates from the
+handoff, and stops before push for a human. Load the
+`in-session-orchestration` skill for the protocol. This is the default in
+OpenCode, Claude Code, Codex, and Antigravity — Codex discovers the role
+agents in `.codex/agents/*.toml` and the skills in `.agents/skills/`, so no
+separate wrapper command is needed. In OpenCode the same path is available
+as `/orchestrate <task>`.
+
+Headless/CI mode (optional, explicit): `scripts/orchestrate.py` drives
+external OpenCode CLI processes with the same gates:
 
 ```bash
 python3 scripts/orchestrate.py "Add rate limiting to login" --dry-run   # preview commands, run nothing
@@ -122,9 +155,8 @@ python3 scripts/orchestrate.py "Add rate limiting to login"             # plan>d
 python3 scripts/orchestrate.py "Add rate limiting to login" --from-step qa   # resume
 ```
 
-Inside OpenCode itself there is also the `/orchestrate <task>` slash command
-(lead agent + subagents). Flags, exit codes, and other runners
-(Claude/Codex/`agy` experimental, DSH guidance): `docs/orchestrator.md`.
+Flags, exit codes, and other runners (Claude/Codex/`agy` experimental, DSH
+guidance): `docs/orchestrator.md`.
 
 ## Custom endpoints — OpenAI-compatible & Anthropic (native)
 
@@ -144,11 +176,11 @@ Full guide + troubleshooting: `docs/providers-endpoints.md`.
 
 ## Install like a normal skill — `npx skills`
 
-The four skills in `.agents/skills/` are standard Agent Skills, so any
+The five skills in `.agents/skills/` are standard Agent Skills, so any
 agent can install them the normal way (verified against this repo):
 
 ```bash
-# all 4 skills, all detected agents (project-level; writes skills-lock.json)
+# all 5 skills, all detected agents (project-level; writes skills-lock.json)
 npx skills add agentx-cloud/team-agent-template --all
 
 # one skill, one agent
