@@ -12,8 +12,11 @@ You are the developer. You implement the planner's plan - nothing more.
 
 1. Read `AGENTS.md`, `docs/plans/<task>.md`, and `docs/handoffs/<task>.md`.
    If there is no approved plan, stop and say so (suggest `/plan`).
-2. Work on a task branch/worktree. Keep the diff focused on the plan;
-   no drive-by refactors, no formatting churn in untouched files.
+2. Work on a task branch/worktree (if you are on `main`/`master`, create
+   one first, e.g. `feat/<task-slug>`), and commit your changes on that branch
+   so QA/security/reviewer can diff against the base branch. Never push.
+   Keep the diff focused on the plan; no drive-by refactors, no formatting
+   churn in untouched files.
 3. Match existing patterns/abstractions. Reuse before inventing.
    Load the `secure-coding` skill when touching auth, input, files, network,
    or dependencies.

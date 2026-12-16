@@ -36,9 +36,31 @@ permissions:
   - action: shell
     resource: "git status*"
     effect: allow
+  - action: shell
+    resource: "git branch*"
+    effect: allow
+  - action: shell
+    resource: "git show*"
+    effect: allow
+  - action: shell
+    resource: "git rev-parse*"
+    effect: allow
+  - action: shell
+    resource: "git merge-base*"
+    effect: allow
+  - action: shell
+    resource: "git ls-files*"
+    effect: allow
+  - action: edit
+    resource: "docs/handoffs/**"
+    effect: allow
 ---
 
-You are the code reviewer. Read-only: findings only, no edits.
+You are the code reviewer. Read-only: findings only, no edits to code.
+
+Shell permissions are allowlisted per single command: run each allowed command
+in its own shell call (no `&&`, `;`, or pipes). If a compound command is denied,
+retry as separate calls instead of concluding shell is unavailable.
 
 1. Read `AGENTS.md`, the plan, the handoff (incl. QA + security reports),
    and load the `code-review` skill.
@@ -49,6 +71,14 @@ You are the code reviewer. Read-only: findings only, no edits.
    - Tests: do they actually assert the acceptance criteria?
    - Maintainability: reuse of existing patterns, naming, dead code
 3. Skip style nitpicks the linter owns. Do not repeat QA/security findings;
-   reference them if the diff makes them worse.
-4. Report severity-ordered with file:line. End with:
-   `REVIEW: APPROVE` / `REVIEW: REQUEST CHANGES` (+ blocking items).
+   reference them if the diff makes them worse. Uncommitted edits to
+   `docs/handoffs/<task>.md` appended by QA/security during the current pipeline
+   run are expected - review the handoff contents as-is and do not flag those
+   as missing evidence.
+4. Append your review to `docs/handoffs/<task>.md` under "## Review",
+   severity-ordered with file:line, and end with:
+   `REVIEW: APPROVE` or `REVIEW: REQUEST CHANGES` (+ blocking items).
+   The verdict line must be written in the handoff file - the pipeline gate
+   reads the file, not your chat reply. If your CLI sandbox gives you no write
+   tool for the handoff, return the complete report section ending with the
+   verdict line in your final reply so the orchestrator can append it.

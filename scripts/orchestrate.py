@@ -40,14 +40,64 @@ def slugify(task: str) -> str:
     return "-".join(slug.split("-")[:8]) or "task"
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_VERDICT_HEAD = {"qa": "QA:", "security": "SECURITY:", "review": "REVIEW:"}
+_REPORT_HEAD = {"qa": "## QA report", "security": "## Security report", "review": "## Review"}
+
+
+def strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
+
+_VERDICT_PUNCT = " \t\r\n*`'\"_"
+
+
+def _starts_alternative(s: str) -> bool:
+    return s.lstrip().startswith(("|", "/", "or "))
+
+
+def _is_placeholder_after(after: str) -> bool:
+    """True when a verdict word is part of a template/prompt placeholder such as
+    'QA: PASS | FAIL', '`QA: PASS` or `QA: FAIL`', '**QA: PASS** | ...'."""
+    return _starts_alternative(after) or _starts_alternative(after.strip(_VERDICT_PUNCT))
+
+
+def _is_placeholder_before(before: str) -> bool:
+    """True for the second alternative of a list ('... or `QA: FAIL`')."""
+    b = before.strip(_VERDICT_PUNCT).rstrip()
+    return b.endswith((" or", "|", "/"))
+
+
 def last_verdict(text: str, kind: str):
     pats = {
         "qa": r"QA:\s*(PASS|FAIL)",
         "security": r"SECURITY:\s*(PASS|FAIL)",
         "review": r"REVIEW:\s*(APPROVE|REQUEST CHANGES)",
     }
-    matches = re.findall(pats[kind], text)
-    return matches[-1] if matches else None
+    best = None
+    for m in re.finditer(pats[kind], text):
+        if _is_placeholder_after(text[m.end():]) or _is_placeholder_before(text[:m.start()]):
+            continue
+        best = m.group(1)
+    return best
+
+
+def persist_checker_output(handoff: Path, step: str, output: str):
+    """Read-only CLI sandboxes (Claude/Codex/Antigravity, or a blocked edit)
+    cannot append to the handoff themselves. Capture a verdict from the
+    checker's own output and persist the report tail so the shared handoff and
+    the gate still work without granting those roles code-write access."""
+    cleaned = strip_ansi(output)
+    verdict = last_verdict(cleaned, step)
+    if not verdict:
+        return None
+    tail = cleaned[-24000:].strip()
+    if not tail:
+        return None
+    with handoff.open("a", encoding="utf-8") as f:
+        f.write(f"\n\n{_REPORT_HEAD[step]} (captured from checker output)\n\n{tail}\n"
+                f"{_VERDICT_HEAD[step]} {verdict}\n")
+    return verdict
 
 
 _DANGEROUS_ENV_EXACT = {
@@ -117,12 +167,21 @@ def build_prompt(step: str, task: str, slug: str, extra: str = "") -> str:
         "dev": base + f"Implement {plan} on a task branch. Add/update tests for every criterion, "
                       "run the plan's test commands, and update the handoff with real results. Do not push.",
         "qa": base + "Run the real test commands for every acceptance criterion, probe edge/error "
-                      f"paths, and append your QA report (ending 'QA: PASS' or 'QA: FAIL') to {handoff}.",
+                      f"paths, and append your QA report ending with the verdict line 'QA: PASS' or "
+                      f"'QA: FAIL' to {handoff}. If your sandbox cannot write files, return the full "
+                      "report ending with the verdict line in your final reply. Shell commands may be "
+                      "allowlisted per single command: run one allowed command per call (no &&, ;, |).",
         "security": base + "Audit the git diff for secrets, vulnerable dependencies, injection, and "
-                      f"broken authN/authZ. Append the report (ending 'SECURITY: PASS/FAIL') to {handoff}. "
-                      "Never print actual secret values.",
-        "review": base + f"Review the git diff against {plan}. Append findings ending with "
-                      f"'REVIEW: APPROVE' or 'REVIEW: REQUEST CHANGES' to {handoff}.",
+                      f"broken authN/authZ. Append the report ending with 'SECURITY: PASS' or "
+                      f"'SECURITY: FAIL' to {handoff}. Never print actual secret values. If your sandbox "
+                      "cannot write files, return the full report ending with the verdict line in your "
+                      "final reply. Shell commands may be allowlisted per single command: run one "
+                      "allowed command per call (no &&, ;, |).",
+        "review": base + f"Review the git diff against {plan}. Append findings to {handoff} ending with "
+                      "'REVIEW: APPROVE' or 'REVIEW: REQUEST CHANGES'. If your sandbox cannot write files, "
+                      "return the full report ending with the verdict line in your final reply. Shell "
+                      "commands may be allowlisted per single command: run one allowed command per call "
+                      "(no &&, ;, |).",
         "summary": base + f"Summarize for a human PR decision in {handoff}: criteria met/unmet, test "
                       "results, security/QA/review verdicts, remaining risks, and the exact commands "
                       "a human should run to push and open the PR. Do not push or deploy.",
@@ -421,10 +480,23 @@ def main():
                 if start_idx > STEPS.index(check) and round_no == 0 and args.from_step not in GATE_CHECKS + ["summary"]:
                     continue
                 handoff_before_len = len(handoff.read_text(encoding="utf-8", errors="ignore")) if handoff.exists() else 0
+                log_offset = log_path.stat().st_size if log_path.exists() else 0
                 code = step(check)
                 if args.dry_run:
                     continue
                 passed, verdict = gate_passed(check, handoff, handoff_before_len, code)
+                if verdict is None and code == 0:
+                    # Fallback for read-only sandboxes: persist the checker's
+                    # own final report/verdict from this step's output tail.
+                    try:
+                        log_file.flush()
+                        with open(log_path, "rb") as lf:
+                            lf.seek(log_offset)
+                            step_output = lf.read().decode("utf-8", errors="ignore")
+                    except OSError:
+                        step_output = ""
+                    if persist_checker_output(handoff, check, step_output):
+                        passed, verdict = gate_passed(check, handoff, handoff_before_len, code)
                 status = "PASS" if passed else "FAIL"
                 print(f"[orch] gate {check}: {status} (verdict={verdict}, exit={code})")
                 if not passed:

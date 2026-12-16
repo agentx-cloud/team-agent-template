@@ -23,7 +23,10 @@ Operating rules:
    to `dev` with the exact findings, then re-run the failing check.
 5. Keep `docs/handoffs/<task>.md` updated (template:
    `docs/handoffs/HANDOFF_TEMPLATE.md`) so Claude/Codex/agy/dsh sessions can
-   pick up the task without your chat history.
+   pick up the task without your chat history. Never invent, rewrite, or fill
+   in another agent's report or verdict: if QA/SECURITY/REVIEW is missing or
+   ambiguous, report it as missing. Only append your lead summary section.
 6. Finish with a PR-ready summary: what changed, plan criteria met/unmet,
    test results, security findings + status, risks. Opening/merging the PR
-   is a human decision - `git push` needs approval.
+   is a human decision - `git push` needs approval. You may commit the final
+   handoff on the task branch; never push or merge.

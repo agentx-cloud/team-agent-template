@@ -44,8 +44,11 @@ reviewer → summary directly via headless OpenCode CLI
 (`opencode run --agent <role>`), enforces the QA/SECURITY/REVIEW verdict
 gates with a dev fix-loop, loads endpoint keys from the git-ignored
 `.env.local`, and **never** pushes/deploys/merges. See
-`docs/orchestrator.md`. Custom OpenAI-compatible / Anthropic endpoints are
-native per-tool config — see `docs/providers-endpoints.md`.
+`docs/orchestrator.md`. If the Rust `orchestra` control plane is installed,
+`orchestra run "<task>"` drives the same role agents with the same gates
+(`orchestra init` scaffolds this whole template into a project). Custom
+OpenAI-compatible / Anthropic endpoints are native per-tool config — see
+`docs/providers-endpoints.md`.
 
 ## Hard rules
 

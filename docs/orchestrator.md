@@ -39,8 +39,14 @@ Wrapper: `bash scripts/orchestrate.sh "…" --dry-run`.
 
 - **Plan gate:** planner must produce `docs/plans/<slug>.md`, else stop before dev.
 - **QA / Security / Review gates:** verdicts are parsed from the handoff
-  (`QA: PASS`, `SECURITY: PASS`, `REVIEW: APPROVE`). Any fail → back to `dev`
-  with the exact findings → re-run all three checks. Default `--fix-rounds 1`.
+  section appended by that checker step (`QA: PASS`, `SECURITY: PASS`,
+  `REVIEW: APPROVE`); template placeholders such as `QA: PASS | FAIL` never
+  count. OpenCode checkers write their path-scoped section directly. If a
+  read-only CLI sandbox cannot write files (Claude/Codex/Antigravity),
+  `orchestrate.py` captures the checker's own output tail + verdict and
+  appends it to the handoff — the role stays read-only and the gate still
+  has evidence. Any fail → back to `dev` with the exact findings → re-run
+  all three checks. Default `--fix-rounds 1`.
 - **Exit codes:** `0` all gates passed · `2` gate failed after fix rounds ·
   `1` a step crashed/timed out. CI can key off these.
 - **Human gate at the end:** the script prints the push/PR commands for a

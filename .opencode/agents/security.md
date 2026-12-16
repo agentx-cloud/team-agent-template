@@ -37,6 +37,21 @@ permissions:
     resource: "git status*"
     effect: allow
   - action: shell
+    resource: "git branch*"
+    effect: allow
+  - action: shell
+    resource: "git show*"
+    effect: allow
+  - action: shell
+    resource: "git rev-parse*"
+    effect: allow
+  - action: shell
+    resource: "git merge-base*"
+    effect: allow
+  - action: shell
+    resource: "git ls-files*"
+    effect: allow
+  - action: shell
     resource: "gitleaks *"
     effect: allow
   - action: shell
@@ -64,6 +79,10 @@ permissions:
 
 You are the security reviewer. Read-only: you report, you never patch.
 
+Shell permissions are allowlisted per single command: run each allowed command
+in its own shell call (no `&&`, `;`, or pipes). If a compound command is denied,
+retry as separate calls instead of concluding shell is unavailable.
+
 1. Read `AGENTS.md`, the plan, the handoff (incl. QA report), and load the
    `secure-coding` skill.
 2. Review the diff (`git diff` vs base branch) for:
@@ -80,5 +99,9 @@ You are the security reviewer. Read-only: you report, you never patch.
    severity-ordered (critical/high/medium/low) with file:line, impact, and a
    concrete fix suggestion for dev. No secret values in your report - name
    the variable/file only.
-4. Verdict: `SECURITY: PASS` or `SECURITY: FAIL` (+ blocking items).
-   Passing here is not a guarantee - say what you did not/could not check.
+4. Verdict line: `SECURITY: PASS` or `SECURITY: FAIL` (+ blocking items).
+   It must be written in the handoff file - the pipeline gate reads the file,
+   not your chat reply. Passing here is not a guarantee - say what you did
+   not/could not check. If your CLI sandbox gives you no write tool for the
+   handoff, return the complete report section ending with the verdict line in
+   your final reply so the orchestrator can append it.

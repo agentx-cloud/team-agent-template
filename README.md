@@ -212,14 +212,23 @@ match the repo, (2) add your MCP servers (`.mcp.example.json`,
 
 ## Safety defaults baked in
 
-- In **OpenCode**, QA / security / reviewer / planner are read-only **by
-  permission design** (deny `edit`, deny or allow-list `shell`, deny reading
-  `.env*`/`*.key` except `.env.example`), not just by prompt. Generated
-  Claude adapters carry no `Bash` tool for those roles and Codex adapters
-  set `sandbox_mode = "read-only"`; Antigravity adapters use sandboxed
-  command execution. Other CLIs rely on their own permission config —
-  where a CLI cannot enforce a role restriction, treat its checker roles
-  as prompt-guided only.
+- In **OpenCode**, planner / QA / security / reviewer are read-only **by
+  permission design** (deny `edit` except the checker's own
+  `docs/handoffs/**` report section, deny or allow-list `shell`, deny reading
+  `.env*`/`*.key` except `.env.example`), not just by prompt. Reviewer can
+  only append its verdict to the handoff, never edit source. Generated Claude
+  adapters carry no write tool for those roles and Codex adapters set
+  `sandbox_mode = "read-only"`; Antigravity adapters use sandboxed command
+  execution. Other CLIs rely on their own permission config — where a CLI
+  cannot enforce a role restriction, treat its checker roles as prompt-guided
+  only.
+- **Allowlisted shell runs one pattern per call**: chaining with `&&`, `;`,
+  or `|` is denied by OpenCode. Agents are instructed to retry allowed
+  commands as separate calls instead of treating shell as unavailable.
+- When a checker CLI cannot write the handoff (Claude/Codex/Antigravity
+  read-only sandboxes), the orchestrators (`scripts/orchestrate.py` and the
+  `orchestra` app) capture the checker's own report tail + verdict from its
+  output and append it to the handoff, keeping the role read-only.
 - `git push`, deploys, `terraform apply`, force/destructive commands: **ask**
   (broadened patterns like `git*push*` in the OpenCode agents). Note shell
   allowlists are prefix patterns: running a repo's tests *executes that
